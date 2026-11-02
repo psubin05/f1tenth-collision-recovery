@@ -1,2 +1,165 @@
-# f1tenth-collision-recovery
-F1TENTH collision detection and recovery with ROS 2
+# F1TENTH Collision Detection & Recovery
+ROS 2 기반 충돌 감지 및 주행 복구 시스템
+
+## Overview
+
+Pure Pursuit 기반 자율주행 중 충돌 징후를 감지하고, 후진 복구와 위치 추정 안정화를 거쳐 정상 주행으로 복귀하도록 구성한 공동 프로젝트입니다.
+
+센서 기반 충돌 감지, 정상·복구 상태 관리, 제어기 전환을 ROS 2로 연결했습니다.
+
+**담당: 충돌 감지 · 상태 전환 · ROS 연결**
+
+## 담당 업무
+
+| 영역 | 담당 내용 |
+| --- | --- |
+| 충돌 감지 | LiDAR·IMU·Odometry 기반 감지 조건 구현 및 충돌 이벤트 발행 |
+| 상태 전환 | 충돌 발생 시 복구 모드로 전환하고, 후진 완료·위치 추정 안정화 조건에 따라 정상 주행 복귀 |
+| ROS 연결 | 노드 간 토픽 연결을 통해 충돌 감지부터 제어기 전환까지 복구 흐름 통합 |
+
+후진 조향, 신경망 추론, Particle Filter를 포함한 전체 시스템은 공동 프로젝트의 구성입니다.
+
+## System Architecture
+
+```mermaid
+flowchart TD
+    A["Pure Pursuit 정상 주행"] --> B["LiDAR / IMU / Odometry"]
+    B --> C["충돌 징후 감지"]
+    C --> D["NORMAL → RECOVERY"]
+    D --> E["정지 및 후진 복구"]
+    E --> F["후진 완료"]
+    F --> G{"Particle Filter 안정화"}
+    G -->|대기| G
+    G -->|안정| H["RECOVERY → NORMAL"]
+    H --> A
+```
+
+## Implementation
+
+### 1. 충돌 징후 감지
+
+세 가지 센서 입력을 이용해 근접·충격·급정지 상황을 감지합니다.
+
+| 입력 | 코드에 적용된 감지 조건 |
+| --- | --- |
+| LiDAR | 중앙 인덱스 ±5 범위에서 유효 거리가 0.3m 미만 |
+| IMU | 가속도 성분 절댓값의 합이 20.0 초과 |
+| Odometry | 직전 절대 속도가 1.0 초과이고 현재 0.1 미만 |
+
+조건을 만족하면 `/collision_detected` 토픽으로 이벤트를 전달합니다. 위 값은 구현 설정값이며 성능 측정 결과가 아닙니다.
+
+관련 코드: [collision_detector_node.cpp](src/collision_detector/src/collision_detector_node.cpp)
+
+### 2. 상태 전환
+
+정상 주행과 복구 동작을 `NORMAL`, `RECOVERY` 상태로 구분합니다.
+
+```text
+NORMAL
+ └─ 충돌 감지 → RECOVERY
+
+RECOVERY
+ ├─ 후진 미완료 → 복구 상태 유지
+ ├─ 후진 완료 + PF 불안정 → 복구 상태 유지
+ └─ 후진 완료 + PF 안정 → NORMAL
+```
+
+후진 완료 신호만으로 정상 주행에 복귀하지 않고, Particle Filter의 안정화 신호를 함께 확인합니다. 복귀 시 관련 상태 플래그를 초기화합니다.
+
+관련 코드:
+- [transitions.py](src/state_machine/state_machine/transitions.py)
+- [state_machine.py](src/state_machine/state_machine/state_machine.py)
+
+### 3. 후진 복구
+
+충돌 처리 분기는 LiDAR 관측을 이용한 규칙 기반 제어로 구성되어 있습니다.
+
+- 0.1초 정지 유지
+- LiDAR 구간별 최소 거리로 초기 조향 방향 결정
+- 시간에 따라 조향을 지수적으로 감쇠
+- 속도 명령 `-0.5m/s`로 2초간 후진
+- 후진 종료 시 정지 명령과 완료 이벤트 발행
+
+같은 노드에 TinyLidarNet 추론 코드가 포함되어 있지만, **충돌 후 후진 분기는 규칙 기반으로 처리**합니다.
+
+관련 코드: [inference_node.py](src/inference_node.py)
+
+### 4. ROS 연결 및 제어기 전환
+
+상태 머신에서 발행하는 `/state`를 구독해 Pure Pursuit와 복구 노드의 실행을 전환합니다.
+
+Particle Filter는 후진 완료 이후 위치 추정의 안정화 조건을 평가하고, 정상 주행 복귀 판단에 사용할 신호를 전달합니다.
+
+관련 코드:
+- [controller_switcher.py](src/controller_switcher/controller_switcher/controller_switcher.py)
+- [particle_filter.py](src/particle_filter.py)
+
+## ROS Interfaces
+
+| 토픽 | 메시지 | 역할 |
+| --- | --- | --- |
+| `/scan` | `sensor_msgs/LaserScan` | LiDAR 관측 |
+| `/imu/data` | `sensor_msgs/Imu` | 가속도 관측 |
+| `/odom` | `nav_msgs/Odometry` | 충돌 감지용 속도 관측 |
+| `/collision_detected` | `std_msgs/Bool` | 충돌 이벤트 |
+| `/tln/backward_done` | `std_msgs/Bool` | 후진 완료 |
+| `/pf/stable` | `std_msgs/Bool` | 위치 추정 안정화 |
+| `/state` | `std_msgs/String` | 정상·복구 상태 |
+| `/drive` | `ackermann_msgs/AckermannDriveStamped` | 주행 명령 |
+
+토픽 이름은 포함된 코드의 기본 설정 기준입니다.
+
+## Tech Stack
+
+- **Middleware:** ROS 2
+- **Languages:** Python, C++
+- **Control:** Pure Pursuit, 규칙 기반 후진 제어
+- **Localization:** Particle Filter
+- **Inference:** TensorFlow / Keras, TinyLidarNet
+- **Simulation:** ForzaETH 기반 환경
+
+## Repository Structure
+
+```text
+src/
+├── collision_detector/       # 충돌 감지
+├── state_machine/            # 상태 관리
+├── controller_switcher/      # 제어기 전환
+├── inference_node.py         # 모델 추론 및 후진 복구
+├── particle_filter.py        # 위치 추정 및 안정화 평가
+├── base_classes.py          # 시뮬레이터 관련 코드
+├── pp.cpp
+├── pp.hpp
+├── ofc_enabled_tln.launch.py
+├── localize.yaml
+└── sim.yaml
+```
+
+## Demo & Documentation
+
+- [시연 영상](시연%20영상.mov)
+- [프로젝트 실행 매뉴얼](프로젝트%20실행%20매뉴얼.pdf)
+- [프로젝트 최종발표](프로젝트%20최종발표.pptx)
+- [프로젝트 제안서](프로젝트%20제안서.pdf)
+
+## Reproducibility
+
+이 저장소는 기존 ForzaETH 기반 환경에 적용한 수정 파일과 관련 패키지를 포함합니다. 전체 실행 환경을 독립적으로 제공하는 형태는 아닙니다.
+
+실행을 위해서는 다음 항목의 확인이 필요합니다.
+
+- 기반 시스템의 버전과 ROS 2 배포판
+- `ofc`, `controller_cpp`, `stack_master` 등 참조 패키지
+- 모델 파일 `f2_f4_silverstone_7lap.keras`
+- 맵·경로 데이터와 실행 설정
+- 중복 포함된 패키지 중 실제 사용본과 파일 배치
+
+## Evaluation & Limitations
+
+현재 README에는 확인 가능한 정량 실험 결과를 포함하지 않았습니다. 복구 성공률, 복구 시간, 충돌 감지 오탐·미탐률은 별도 실험 기록을 통해 보완할 항목입니다.
+
+고정 임계값과 LiDAR 인덱스, 시간 기반 후진을 사용하므로 센서 구성과 주행 환경 변화에 따른 추가 검증이 필요합니다.
+
+## Acknowledgements
+
+ForzaETH 기반 시스템과 Pure Pursuit, TinyLidarNet, Particle Filter 구성을 활용했습니다. 포함된 코드의 기존 저작권 및 라이선스 고지를 유지합니다.
