@@ -1,5 +1,16 @@
-# F1TENTH Collision Detection & Recovery
-ROS 2 기반 충돌 감지 및 주행 복구 시스템
+<h1 align="center">F1TENTH Collision Detection &amp; Recovery</h1>
+
+<p align="center">
+  ROS 2 기반 충돌 감지 · 후진 복구 · 자율주행 복귀 시스템
+</p>
+
+<p align="center">
+  <img src="assets/recovery-demo.gif" alt="F1TENTH collision detection and reverse recovery demo" width="720">
+</p>
+
+<p align="center">
+  <a href="시연%20영상.mov">전체 시연 영상 보기</a>
+</p>
 
 ## Overview
 
@@ -19,20 +30,26 @@ Pure Pursuit 기반 자율주행 중 충돌 징후를 감지하고, 후진 복�
 
 후진 조향, 신경망 추론, Particle Filter를 포함한 전체 시스템은 공동 프로젝트의 구성입니다.
 
+## Recovery Sequence
+
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="assets/state-1-collision.jpg" alt="Collision detected" width="100%"></td>
+    <td width="33%" align="center"><img src="assets/state-2-reverse.jpg" alt="Reverse recovery" width="100%"></td>
+    <td width="33%" align="center"><img src="assets/state-3-resume.jpg" alt="Return to normal driving" width="100%"></td>
+  </tr>
+  <tr>
+    <td valign="top"><strong>1. 충돌 감지</strong><br>LiDAR·IMU·Odometry 조건으로 충돌 이벤트를 발생시키고 <code>RECOVERY</code>로 전환합니다.</td>
+    <td valign="top"><strong>2. 후진 복구</strong><br>정지 후 LiDAR 관측에 따라 초기 조향 방향을 정하고 규칙 기반 후진을 수행합니다.</td>
+    <td valign="top"><strong>3. 정상 복귀</strong><br>후진 완료와 Particle Filter 안정화 신호를 모두 확인한 뒤 <code>NORMAL</code>로 복귀합니다.</td>
+  </tr>
+</table>
+
 ## System Architecture
 
-```mermaid
-flowchart TD
-    A["Pure Pursuit 정상 주행"] --> B["LiDAR / IMU / Odometry"]
-    B --> C["충돌 징후 감지"]
-    C --> D["NORMAL → RECOVERY"]
-    D --> E["정지 및 후진 복구"]
-    E --> F["후진 완료"]
-    F --> G{"Particle Filter 안정화"}
-    G -->|대기| G
-    G -->|안정| H["RECOVERY → NORMAL"]
-    H --> A
-```
+<p align="center">
+  <img src="assets/recovery-pipeline.svg" alt="Collision detection and recovery pipeline" width="100%">
+</p>
 
 ## Implementation
 
@@ -121,6 +138,11 @@ Particle Filter는 후진 완료 이후 위치 추정의 안정화 조건을 평
 ## Repository Structure
 
 ```text
+assets/
+├── recovery-demo.gif        # 복구 시연 GIF
+├── recovery-pipeline.svg    # 상태 전이 파이프라인
+└── state-*.jpg              # 단계별 대표 프레임
+
 src/
 ├── collision_detector/       # 충돌 감지
 ├── state_machine/            # 상태 관리
