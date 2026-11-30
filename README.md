@@ -8,27 +8,27 @@
   <img src="assets/recovery-demo.gif" alt="F1TENTH collision detection and reverse recovery demo" width="720">
 </p>
 
-<p align="center">
-  <a href="시연%20영상.mov">전체 시연 영상 보기</a>
-</p>
+## 프로젝트 개요
 
-## Overview
+벽에 부딪혀 멈춘 F1TENTH 경주차가 사람의 도움 없이 후진하고 다시 주행할 수 있도록 만든 **3인 팀의 자율주행 수업 프로젝트**입니다. 평소에는 Pure Pursuit로 경로를 따라가고, 충돌을 감지하면 복구 모드로 전환합니다. 후진이 끝나고 위치 추정이 안정됐다는 신호를 받으면 정상 주행으로 돌아갑니다.
 
-Pure Pursuit 기반 자율주행 중 충돌 징후를 감지하고, 후진 복구와 위치 추정 안정화를 거쳐 정상 주행으로 복귀하도록 구성한 공동 프로젝트입니다.
+복구 모드에서는 LiDAR 거리로 조향 방향을 고르는 규칙 기반 로직이 후진 명령을 생성합니다.
 
-센서 기반 충돌 감지, 정상·복구 상태 관리, 제어기 전환을 ROS 2로 연결했습니다.
+## 먼저 확인할 자료
 
-**담당: 충돌 감지 · 상태 전환 · ROS 연결**
+1. [전체 시연 영상](시연%20영상.mov) — 충돌 감지부터 후진·주행 복귀까지의 흐름
+2. [내 코드: 충돌 감지 노드](src/collision_detector/src/collision_detector_node.cpp) — 센서 입력으로 충돌 이벤트 발행
+3. [내 코드: 복구 상태 전이](src/state_machine/state_machine/transitions.py) · [신호 수신과 상태 발행](src/state_machine/state_machine/state_machine.py) — 충돌·후진 완료·위치 안정화 신호를 받아 주행 상태 결정
+4. [팀 최종발표 자료](프로젝트%20최종발표.pptx) — 역할 분담과 전체 시스템 설명
 
-## 담당 업무
+## 내가 맡은 부분
 
-| 영역 | 담당 내용 |
+| 담당 | 직접 구현한 내용 |
 | --- | --- |
-| 충돌 감지 | LiDAR·IMU·Odometry 기반 감지 조건 구현 및 충돌 이벤트 발행 |
-| 상태 전환 | 충돌 발생 시 복구 모드로 전환하고, 후진 완료·위치 추정 안정화 조건에 따라 정상 주행 복귀 |
-| ROS 연결 | 노드 간 토픽 연결을 통해 충돌 감지부터 제어기 전환까지 복구 흐름 통합 |
+| 충돌 감지(C++·ROS 2) | `/scan`·`/imu/data`·`/odom`을 받아 전방 근접, 충격, 급정지를 각각 판단하고 `/collision_detected` 이벤트를 발행하는 노드 |
+| 상태 전환(Python·ROS 2) | `/collision_detected`·`/tln/backward_done`·`/pf/stable`을 받아 `NORMAL`(Pure Pursuit 주행)과 `RECOVERY`(복구) 사이의 전이 조건을 구현 |
 
-후진 조향, 신경망 추론, Particle Filter를 포함한 전체 시스템은 공동 프로젝트의 구성입니다.
+**팀원 담당:** 충돌 후 후진 제어, 위치 추정과 안정화 판단, Pure Pursuit·복구 노드의 실행 전환. 아래의 시스템 설명에는 이 팀원 구현도 함께 포함됩니다.
 
 ## Recovery Sequence
 
@@ -53,7 +53,7 @@ Pure Pursuit 기반 자율주행 중 충돌 징후를 감지하고, 후진 복�
 
 ## Implementation
 
-### 1. 충돌 징후 감지
+### 1. 충돌 징후 감지 — 내 구현
 
 세 가지 센서 입력을 이용해 근접·충격·급정지 상황을 감지합니다.
 
@@ -67,7 +67,7 @@ Pure Pursuit 기반 자율주행 중 충돌 징후를 감지하고, 후진 복�
 
 관련 코드: [collision_detector_node.cpp](src/collision_detector/src/collision_detector_node.cpp)
 
-### 2. 상태 전환
+### 2. 상태 전환 — 내 구현
 
 정상 주행과 복구 동작을 `NORMAL`, `RECOVERY` 상태로 구분합니다.
 
@@ -87,7 +87,7 @@ RECOVERY
 - [transitions.py](src/state_machine/state_machine/transitions.py)
 - [state_machine.py](src/state_machine/state_machine/state_machine.py)
 
-### 3. 후진 복구
+### 3. 후진 복구 — 팀원 구현
 
 충돌 처리 분기는 LiDAR 관측을 이용한 규칙 기반 제어로 구성되어 있습니다.
 
@@ -101,7 +101,7 @@ RECOVERY
 
 관련 코드: [inference_node.py](src/inference_node.py)
 
-### 4. ROS 연결 및 제어기 전환
+### 4. 제어기 전환과 위치 추정 — 팀원 구현
 
 상태 머신에서 발행하는 `/state`를 구독해 Pure Pursuit와 복구 노드의 실행을 전환합니다.
 
